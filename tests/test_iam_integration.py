@@ -167,6 +167,79 @@ async def test_iam_auth_grants_and_turbine_sync_with_rollback() -> None:
             )
             assert deny_perm_resp.status_code == 200
             assert deny_perm_resp.json()["allowed"] is False
+
+            # Refresh token rotation
+            op_refresh = op_login.json()["refresh_token"]
+            rot_resp = await client.post(
+                "/api/v1/auth/refresh",
+                json={"refresh_token": op_refresh},
+            )
+            assert rot_resp.status_code == 200
+            rotated_refresh = rot_resp.json()["refresh_token"]
+
+            # Old rotated token must be rejected
+            replay_resp = await client.post(
+                "/api/v1/auth/refresh",
+                json={"refresh_token": op_refresh},
+            )
+            assert replay_resp.status_code == 401
+
+            # Wrong current password rejected
+            bad_pwd = await client.post(
+                "/api/v1/auth/change-password",
+                headers=op_headers,
+                json={"current_password": "wrong", "new_password": "new-password-456"},
+            )
+            assert bad_pwd.status_code == 400
+
+            # Valid password change revokes active refresh tokens
+            ok_pwd = await client.post(
+                "/api/v1/auth/change-password",
+                headers=op_headers,
+                json={"current_password": "op-password-123", "new_password": "new-password-456"},
+            )
+            assert ok_pwd.status_code == 200
+
+            revoked_refresh = await client.post(
+                "/api/v1/auth/refresh",
+                json={"refresh_token": rotated_refresh},
+            )
+            assert revoked_refresh.status_code == 401
+
+            # Login with new password & logout revoking token
+            new_login = await client.post(
+                "/api/v1/auth/login",
+                json={"username": "op_song_hoa", "password": "new-password-456"},
+            )
+            assert new_login.status_code == 200
+            new_rt = new_login.json()["refresh_token"]
+
+            logout_resp = await client.post(
+                "/api/v1/auth/logout",
+                json={"refresh_token": new_rt},
+            )
+            assert logout_resp.status_code == 200
+            after_logout = await client.post(
+                "/api/v1/auth/refresh",
+                json={"refresh_token": new_rt},
+            )
+            assert after_logout.status_code == 401
+
+            # Audit logs recorded login, user creation, grants, password change, logout
+            audit_resp = await client.get(
+                "/api/v1/audit-logs",
+                headers=admin_headers,
+                params={"size": 20},
+            )
+            assert audit_resp.status_code == 200
+            actions = {row["action"] for row in audit_resp.json()["data"]}
+            assert {
+                "auth.login",
+                "user.create",
+                "user.grants.replace",
+                "auth.change_password",
+                "auth.logout",
+            }.issubset(actions)
     finally:
         iam_app.dependency_overrides.clear()
         await tx.rollback()

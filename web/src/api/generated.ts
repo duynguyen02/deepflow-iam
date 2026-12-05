@@ -9,6 +9,17 @@ export interface PaginatedResponse<T> {
   pages: number;
 }
 
+export interface AuditLogView {
+  id: string;
+  actor_user_id: string | null;
+  actor_username: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
 export interface AuthMeResponse {
   user: UserView;
   permissions: Array<string>;
@@ -35,9 +46,18 @@ export interface CatalogSyncResponse {
   synced_count: number;
 }
 
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
 export interface LoginRequest {
   username: string;
   password: string;
+}
+
+export interface LogoutRequest {
+  refresh_token: string;
 }
 
 export interface PermissionCreateRequest {
@@ -101,6 +121,11 @@ export interface RoleView {
   description: string;
   permissions: Array<string>;
   created_at: string;
+}
+
+export interface StatusMessageResponse {
+  ok?: boolean;
+  message: string;
 }
 
 export interface TokenResponse {

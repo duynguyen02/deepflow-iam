@@ -9,6 +9,7 @@ from sqlalchemy import delete, func, select
 
 from iam.api.deps import AdminUserDep, SessionDep, resolve_user_context
 from iam.api.schemas import (
+    AuditLogView,
     CatalogSyncResponse,
     PermissionCreateRequest,
     PermissionView,
@@ -23,9 +24,11 @@ from iam.api.schemas import (
     UserRolesReplaceRequest,
     UserView,
 )
+from iam.audit import add_audit_log
 from iam.core.contracts import PaginatedResponse, utc_now
 from iam.core.security import hash_password
 from iam.models import (
+    AuditLogRecord,
     PermissionRecord,
     ResourceCatalogRecord,
     RolePermissionRecord,
@@ -91,7 +94,7 @@ async def list_users_endpoint(
 @router.post("/users", response_model=UserView, status_code=status.HTTP_201_CREATED)
 async def create_user_endpoint(
     payload: UserCreateRequest,
-    _admin: AdminUserDep,
+    admin: AdminUserDep,
     session: SessionDep,
 ) -> UserView:
     existing = await session.scalar(
@@ -132,6 +135,15 @@ async def create_user_endpoint(
         for role in roles:
             session.add(UserRoleRecord(user_id=user.id, role_id=role.id))
 
+    add_audit_log(
+        session,
+        actor_user_id=admin.id,
+        actor_username=admin.username,
+        action="user.create",
+        target_type="user",
+        target_id=str(user.id),
+        detail={"username": user.username, "roles": payload.role_codes},
+    )
     await session.commit()
     await session.refresh(user)
     user_view, _, _ = await resolve_user_context(session, user)
@@ -142,7 +154,7 @@ async def create_user_endpoint(
 async def patch_user_endpoint(
     user_id: UUID,
     payload: UserPatchRequest,
-    _admin: AdminUserDep,
+    admin: AdminUserDep,
     session: SessionDep,
 ) -> UserView:
     user = await session.get(UserRecord, user_id)
@@ -159,6 +171,19 @@ async def patch_user_endpoint(
     if payload.is_superuser is not None:
         user.is_superuser = payload.is_superuser
     user.updated_at = utc_now()
+    add_audit_log(
+        session,
+        actor_user_id=admin.id,
+        actor_username=admin.username,
+        action="user.patch",
+        target_type="user",
+        target_id=str(user.id),
+        detail={
+            "is_active": user.is_active,
+            "is_superuser": user.is_superuser,
+            "password_reset": payload.password is not None,
+        },
+    )
     await session.commit()
     await session.refresh(user)
     user_view, _, _ = await resolve_user_context(session, user)
@@ -169,7 +194,7 @@ async def patch_user_endpoint(
 async def replace_user_roles_endpoint(
     user_id: UUID,
     payload: UserRolesReplaceRequest,
-    _admin: AdminUserDep,
+    admin: AdminUserDep,
     session: SessionDep,
 ) -> UserView:
     user = await session.get(UserRecord, user_id)
@@ -194,6 +219,15 @@ async def replace_user_roles_endpoint(
     for role in roles:
         session.add(UserRoleRecord(user_id=user_id, role_id=role.id))
     user.updated_at = utc_now()
+    add_audit_log(
+        session,
+        actor_user_id=admin.id,
+        actor_username=admin.username,
+        action="user.roles.replace",
+        target_type="user",
+        target_id=str(user_id),
+        detail={"role_codes": payload.role_codes},
+    )
     await session.commit()
     await session.refresh(user)
     user_view, _, _ = await resolve_user_context(session, user)
@@ -257,7 +291,7 @@ async def list_user_grants_endpoint(
 async def replace_user_grants_endpoint(
     user_id: UUID,
     payload: UserGrantsReplaceRequest,
-    _admin: AdminUserDep,
+    admin: AdminUserDep,
     session: SessionDep,
 ) -> PaginatedResponse[ResourceGrantView]:
     user = await session.get(UserRecord, user_id)
@@ -282,6 +316,15 @@ async def replace_user_grants_endpoint(
             )
     records = list(dedup.values())
     session.add_all(records)
+    add_audit_log(
+        session,
+        actor_user_id=admin.id,
+        actor_username=admin.username,
+        action="user.grants.replace",
+        target_type="user",
+        target_id=str(user_id),
+        detail={"count": len(records)},
+    )
     await session.commit()
     for rec in records:
         await session.refresh(rec)
@@ -343,7 +386,7 @@ async def list_permissions_endpoint(
 @router.post("/permissions", response_model=PermissionView, status_code=status.HTTP_201_CREATED)
 async def create_permission_endpoint(
     payload: PermissionCreateRequest,
-    _admin: AdminUserDep,
+    admin: AdminUserDep,
     session: SessionDep,
 ) -> PermissionView:
     existing = await session.scalar(
@@ -360,6 +403,15 @@ async def create_permission_endpoint(
         description=payload.description,
     )
     session.add(rec)
+    add_audit_log(
+        session,
+        actor_user_id=admin.id,
+        actor_username=admin.username,
+        action="permission.create",
+        target_type="permission",
+        target_id=rec.code,
+        detail={"service": rec.service},
+    )
     await session.commit()
     await session.refresh(rec)
     return PermissionView(
@@ -400,7 +452,7 @@ async def list_roles_endpoint(
 @router.post("/roles", response_model=RoleView, status_code=status.HTTP_201_CREATED)
 async def create_role_endpoint(
     payload: RoleCreateRequest,
-    _admin: AdminUserDep,
+    admin: AdminUserDep,
     session: SessionDep,
 ) -> RoleView:
     existing = await session.scalar(select(RoleRecord).where(RoleRecord.code == payload.code))
@@ -433,6 +485,15 @@ async def create_role_endpoint(
         for perm in perms:
             session.add(RolePermissionRecord(role_id=role.id, permission_id=perm.id))
 
+    add_audit_log(
+        session,
+        actor_user_id=admin.id,
+        actor_username=admin.username,
+        action="role.create",
+        target_type="role",
+        target_id=role.code,
+        detail={"permissions": payload.permission_codes},
+    )
     await session.commit()
     await session.refresh(role)
     return await _load_role_view(session, role)
@@ -442,7 +503,7 @@ async def create_role_endpoint(
 async def replace_role_permissions_endpoint(
     role_id: UUID,
     payload: RolePermissionsReplaceRequest,
-    _admin: AdminUserDep,
+    admin: AdminUserDep,
     session: SessionDep,
 ) -> RoleView:
     role = await session.get(RoleRecord, role_id)
@@ -468,6 +529,15 @@ async def replace_role_permissions_endpoint(
     )
     for perm in perms:
         session.add(RolePermissionRecord(role_id=role_id, permission_id=perm.id))
+    add_audit_log(
+        session,
+        actor_user_id=admin.id,
+        actor_username=admin.username,
+        action="role.permissions.replace",
+        target_type="role",
+        target_id=role.code,
+        detail={"permissions": payload.permission_codes},
+    )
     await session.commit()
     return await _load_role_view(session, role)
 
@@ -525,7 +595,7 @@ async def list_catalog_resources_endpoint(
 
 @router.post("/catalog/sync/turbine", response_model=CatalogSyncResponse)
 async def sync_turbine_catalog_endpoint(
-    _admin: AdminUserDep,
+    admin: AdminUserDep,
     session: SessionDep,
 ) -> CatalogSyncResponse:
     try:
@@ -535,4 +605,62 @@ async def sync_turbine_catalog_endpoint(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Failed to sync from deepflow-turbine: {exc}",
         ) from exc
+    add_audit_log(
+        session,
+        actor_user_id=admin.id,
+        actor_username=admin.username,
+        action="catalog.sync",
+        target_type="service",
+        target_id="turbine",
+        detail={"synced_count": synced_count},
+    )
+    await session.commit()
     return CatalogSyncResponse(service="turbine", synced_count=synced_count)
+
+
+@router.get("/audit-logs", response_model=PaginatedResponse[AuditLogView])
+async def list_audit_logs_endpoint(
+    _admin: AdminUserDep,
+    session: SessionDep,
+    action: str | None = Query(default=None),
+    actor_username: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=100),
+) -> PaginatedResponse[AuditLogView]:
+    stmt = select(AuditLogRecord)
+    count_stmt = select(func.count()).select_from(AuditLogRecord)
+    if action:
+        stmt = stmt.where(AuditLogRecord.action == action)
+        count_stmt = count_stmt.where(AuditLogRecord.action == action)
+    if actor_username:
+        stmt = stmt.where(AuditLogRecord.actor_username == actor_username)
+        count_stmt = count_stmt.where(AuditLogRecord.actor_username == actor_username)
+
+    total = await session.scalar(count_stmt) or 0
+    rows = (
+        await session.scalars(
+            stmt.order_by(AuditLogRecord.created_at.desc())
+            .offset((page - 1) * size)
+            .limit(size)
+        )
+    ).all()
+    pages = ceil(total / size) if total > 0 else 0
+    return PaginatedResponse[AuditLogView](
+        data=[
+            AuditLogView(
+                id=row.id,
+                actor_user_id=row.actor_user_id,
+                actor_username=row.actor_username,
+                action=row.action,
+                target_type=row.target_type,
+                target_id=row.target_id,
+                detail=row.detail,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ],
+        total=total,
+        page=page,
+        size=size,
+        pages=pages,
+    )

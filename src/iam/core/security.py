@@ -50,19 +50,29 @@ def create_access_token(
     return token, int(expires_delta.total_seconds())
 
 
-def create_refresh_token(*, user_id: UUID, username: str) -> str:
-    """Create a signed JWT refresh token."""
+def create_refresh_token(
+    *,
+    user_id: UUID,
+    username: str,
+    jti: UUID | None = None,
+) -> tuple[str, UUID, Any]:
+    """Create a signed JWT refresh token and return (token, jti, expires_at)."""
+    from uuid import uuid4
+
     settings = get_settings()
     now = utc_now()
+    token_id = jti or uuid4()
     exp = now + timedelta(days=settings.refresh_token_expire_days)
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "username": username,
+        "jti": str(token_id),
         "type": "refresh",
         "iat": int(now.timestamp()),
         "exp": int(exp.timestamp()),
     }
-    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    token = jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    return token, token_id, exp
 
 
 def decode_token(token: str, *, expected_type: str = "access") -> dict[str, Any]:

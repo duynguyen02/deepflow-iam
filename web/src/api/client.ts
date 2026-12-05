@@ -1,6 +1,8 @@
 import type {
+  AuditLogView,
   AuthMeResponse,
   CatalogSyncResponse,
+  ChangePasswordRequest,
   PaginatedResponse,
   PermissionCreateRequest,
   PermissionView,
@@ -9,6 +11,7 @@ import type {
   ResourceGrantView,
   RoleCreateRequest,
   RoleView,
+  StatusMessageResponse,
   TokenResponse,
   UserCreateRequest,
   UserPatchRequest,
@@ -16,8 +19,10 @@ import type {
 } from "./generated";
 
 export type {
+  AuditLogView,
   AuthMeResponse,
   CatalogSyncResponse,
+  ChangePasswordRequest,
   PaginatedResponse,
   PermissionCreateRequest,
   PermissionView,
@@ -26,6 +31,7 @@ export type {
   ResourceGrantView,
   RoleCreateRequest,
   RoleView,
+  StatusMessageResponse,
   TokenResponse,
   UserCreateRequest,
   UserPatchRequest,
@@ -34,16 +40,26 @@ export type {
 
 const API_BASE = (import.meta.env.VITE_IAM_API_URL as string | undefined) || "";
 const TOKEN_STORAGE_KEY = "deepflow_iam_access_token";
+const REFRESH_STORAGE_KEY = "deepflow_iam_refresh_token";
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_STORAGE_KEY);
 }
 
-export function setStoredToken(token: string | null): void {
+export function getStoredRefreshToken(): string | null {
+  return localStorage.getItem(REFRESH_STORAGE_KEY);
+}
+
+export function setStoredToken(token: string | null, refreshToken?: string | null): void {
   if (token) {
     localStorage.setItem(TOKEN_STORAGE_KEY, token);
   } else {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+  if (refreshToken) {
+    localStorage.setItem(REFRESH_STORAGE_KEY, refreshToken);
+  } else if (refreshToken === null || token === null) {
+    localStorage.removeItem(REFRESH_STORAGE_KEY);
   }
 }
 
@@ -80,6 +96,20 @@ export function login(username: string, password: string): Promise<TokenResponse
   return requestJson("/api/v1/auth/login", {
     method: "POST",
     body: JSON.stringify({ username, password }),
+  });
+}
+
+export function logout(refreshToken: string): Promise<StatusMessageResponse> {
+  return requestJson("/api/v1/auth/logout", {
+    method: "POST",
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+}
+
+export function changePassword(input: ChangePasswordRequest): Promise<StatusMessageResponse> {
+  return requestJson("/api/v1/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify(input),
   });
 }
 
@@ -179,4 +209,16 @@ export function fetchCatalogResources(
 
 export function syncTurbineCatalog(): Promise<CatalogSyncResponse> {
   return requestJson("/api/v1/catalog/sync/turbine", { method: "POST" });
+}
+
+export function fetchAuditLogs(
+  page = 1,
+  size = 20,
+  action?: string,
+  actorUsername?: string,
+): Promise<PaginatedResponse<AuditLogView>> {
+  const params = new URLSearchParams({ page: String(page), size: String(size) });
+  if (action) params.set("action", action);
+  if (actorUsername) params.set("actor_username", actorUsername);
+  return requestJson(`/api/v1/audit-logs?${params.toString()}`);
 }

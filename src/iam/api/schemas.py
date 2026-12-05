@@ -20,6 +20,26 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=1)
 
 
+class LogoutRequest(BaseModel):
+    """Logout payload revoking the supplied refresh token."""
+
+    refresh_token: str = Field(min_length=1)
+
+
+class ChangePasswordRequest(BaseModel):
+    """Self-service password change payload."""
+
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=6, max_length=256)
+
+
+class StatusMessageResponse(BaseModel):
+    """Generic status acknowledgement."""
+
+    ok: bool = True
+    message: str
+
+
 class ResourceGrantView(BaseModel):
     """Serialized per-user resource grant."""
 
@@ -187,3 +207,16 @@ class CatalogSyncResponse(BaseModel):
 
     service: str
     synced_count: int
+
+
+class AuditLogView(BaseModel):
+    """Serialized security or administrative audit log entry."""
+
+    id: UUID
+    actor_user_id: UUID | None
+    actor_username: str
+    action: str
+    target_type: str
+    target_id: str
+    detail: dict[str, Any]
+    created_at: datetime

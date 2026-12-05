@@ -157,3 +157,50 @@ class UserResourceGrantRecord(SQLModel, table=True):
         default_factory=utc_now,
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
+
+
+class RefreshTokenRecord(SQLModel, table=True):
+    """Issued refresh token state supporting rotation and revocation."""
+
+    __tablename__ = "refresh_tokens"
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    user_id: UUID = Field(
+        sa_column=Column(
+            ForeignKey("users.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    expires_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+    revoked_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class AuditLogRecord(SQLModel, table=True):
+    """Security and administrative audit log entries."""
+
+    __tablename__ = "audit_logs"
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    actor_user_id: UUID | None = Field(default=None, index=True)
+    actor_username: str = Field(max_length=64, index=True)
+    action: str = Field(max_length=64, index=True)
+    target_type: str = Field(max_length=64)
+    target_id: str = Field(max_length=128)
+    detail: dict[str, Any] = Field(
+        default_factory=dict,
+        sa_column=Column(JSON(), nullable=False),
+    )
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_column=Column(DateTime(timezone=True), nullable=False, index=True),
+    )

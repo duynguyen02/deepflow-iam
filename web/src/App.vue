@@ -14,29 +14,35 @@ import {
   NLayoutSider,
   NMenu,
   NMessageProvider,
+  NModal,
   NSpace,
   NTag,
   NText,
   type MenuOption,
 } from "naive-ui";
 import {
+  changePassword,
   fetchMe,
+  getStoredRefreshToken,
   getStoredToken,
   login,
+  logout,
   setStoredToken,
   type UserView,
 } from "./api/client";
+import AuditLogsPanel from "./components/AuditLogsPanel.vue";
 import CatalogPanel from "./components/CatalogPanel.vue";
 import RolesPanel from "./components/RolesPanel.vue";
 import UsersPanel from "./components/UsersPanel.vue";
 import { darkThemeOverrides, lightThemeOverrides } from "./styles/theme";
 
-type SectionKey = "users" | "roles" | "catalog";
+type SectionKey = "users" | "roles" | "catalog" | "audit";
 
 const sections: Array<{ key: SectionKey; label: string; subtitle: string }> = [
   { key: "users", label: "Users & Grants", subtitle: "Accounts, role bindings, and resource scopes" },
   { key: "roles", label: "Roles & Permissions", subtitle: "RBAC role definitions and service actions" },
   { key: "catalog", label: "Resource Catalog", subtitle: "Synced resources from deepflow-turbine" },
+  { key: "audit", label: "Audit Logs", subtitle: "Sign-in events and administrative changes" },
 ];
 
 const menuOptions: MenuOption[] = sections.map((s) => ({ label: s.label, key: s.key }));
@@ -49,6 +55,11 @@ const currentUser = ref<UserView | null>(null);
 const loginLoading = ref(false);
 const loginError = ref("");
 const loginForm = reactive({ username: "admin", password: "" });
+
+const showPwdModal = ref(false);
+const pwdSubmitting = ref(false);
+const pwdError = ref("");
+const pwdForm = reactive({ current_password: "", new_password: "" });
 
 async function restoreSession(): Promise<void> {
   if (!getStoredToken()) return;
@@ -66,7 +77,7 @@ async function handleLogin(): Promise<void> {
   loginError.value = "";
   try {
     const res = await login(loginForm.username.trim(), loginForm.password);
-    setStoredToken(res.access_token);
+    setStoredToken(res.access_token, res.refresh_token);
     currentUser.value = res.user;
   } catch (err) {
     loginError.value = err instanceof Error ? err.message : "Sign in failed";
@@ -75,9 +86,37 @@ async function handleLogin(): Promise<void> {
   }
 }
 
-function handleLogout(): void {
-  setStoredToken(null);
+async function handleLogout(): Promise<void> {
+  const rt = getStoredRefreshToken();
+  if (rt) {
+    try {
+      await logout(rt);
+    } catch {
+      // ignore network error on logout
+    }
+  }
+  setStoredToken(null, null);
   currentUser.value = null;
+}
+
+async function handleChangePassword(): Promise<void> {
+  pwdSubmitting.value = true;
+  pwdError.value = "";
+  try {
+    await changePassword({
+      current_password: pwdForm.current_password,
+      new_password: pwdForm.new_password,
+    });
+    showPwdModal.value = false;
+    pwdForm.current_password = "";
+    pwdForm.new_password = "";
+    setStoredToken(null, null);
+    currentUser.value = null;
+  } catch (err) {
+    pwdError.value = err instanceof Error ? err.message : "Could not update password";
+  } finally {
+    pwdSubmitting.value = false;
+  }
 }
 
 onMounted(() => {
@@ -135,6 +174,7 @@ onMounted(() => {
             </div>
             <NSpace align="center" :size="10">
               <NTag size="small" type="info">{{ currentUser.username }}</NTag>
+              <NButton size="small" secondary @click="showPwdModal = true">Password</NButton>
               <NButton size="small" quaternary @click="isDark = !isDark">
                 {{ isDark ? "Light" : "Dark" }}
               </NButton>
@@ -145,10 +185,31 @@ onMounted(() => {
           <NLayoutContent style="padding: 20px 24px">
             <UsersPanel v-if="activeKey === 'users'" />
             <RolesPanel v-else-if="activeKey === 'roles'" />
-            <CatalogPanel v-else />
+            <CatalogPanel v-else-if="activeKey === 'catalog'" />
+            <AuditLogsPanel v-else />
           </NLayoutContent>
         </NLayout>
       </NLayout>
+
+      <NModal v-model:show="showPwdModal" preset="card" title="Change Password" style="max-width: 400px">
+        <NForm label-placement="top">
+          <NFormItem label="Current Password">
+            <NInput v-model:value="pwdForm.current_password" type="password" show-password-on="click" />
+          </NFormItem>
+          <NFormItem label="New Password (min 6 characters)">
+            <NInput v-model:value="pwdForm.new_password" type="password" show-password-on="click" />
+          </NFormItem>
+          <NText v-if="pwdError" type="error" style="display: block; margin-bottom: 12px">
+            {{ pwdError }}
+          </NText>
+          <NSpace justify="end">
+            <NButton @click="showPwdModal = false">Cancel</NButton>
+            <NButton type="primary" :loading="pwdSubmitting" @click="handleChangePassword">
+              Update Password
+            </NButton>
+          </NSpace>
+        </NForm>
+      </NModal>
     </NMessageProvider>
   </NConfigProvider>
 </template>

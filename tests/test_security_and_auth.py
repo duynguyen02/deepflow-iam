@@ -38,13 +38,14 @@ def test_jwt_access_and_refresh_tokens() -> None:
     assert claims["username"] == "alice"
     assert claims["permissions"] == ["lake:read"]
 
-    refresh = create_refresh_token(user_id=uid, username="alice")
+    refresh, jti, _exp = create_refresh_token(user_id=uid, username="alice")
     with pytest.raises(jwt.InvalidTokenError):
         decode_token(refresh, expected_type="access")
     refresh_claims = decode_token(refresh, expected_type="refresh")
     assert refresh_claims["sub"] == str(uid)
+    assert refresh_claims["jti"] == str(jti)
 
 
 def test_alembic_single_head() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    assert script.get_heads() == ["0001_initial_iam_tables"]
+    assert script.get_heads() == ["0002_sessions_and_audit_logs"]
