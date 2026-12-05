@@ -1,0 +1,399 @@
+<script setup lang="ts">
+import { computed, h, onMounted, reactive, ref } from "vue";
+import {
+  NButton,
+  NCard,
+  NCheckbox,
+  NCheckboxGroup,
+  NDataTable,
+  NForm,
+  NFormItem,
+  NInput,
+  NModal,
+  NSelect,
+  NSpace,
+  NSwitch,
+  NTag,
+  useMessage,
+  type DataTableColumns,
+} from "naive-ui";
+import {
+  createUser,
+  fetchCatalogResources,
+  fetchRoles,
+  fetchUserGrants,
+  fetchUsers,
+  patchUser,
+  replaceUserGrants,
+  replaceUserRoles,
+  type ResourceCatalogView,
+  type ResourceGrantInput,
+  type RoleView,
+  type UserView,
+} from "../api/client";
+
+const message = useMessage();
+
+const loading = ref(false);
+const users = ref<UserView[]>([]);
+const roles = ref<RoleView[]>([]);
+const catalog = ref<ResourceCatalogView[]>([]);
+
+const pagination = reactive({
+  page: 1,
+  pageSize: 20,
+  itemCount: 0,
+});
+
+const showCreateModal = ref(false);
+const creating = ref(false);
+const createForm = reactive({
+  username: "",
+  full_name: "",
+  email: "",
+  password: "",
+  is_superuser: false,
+  role_codes: [] as string[],
+});
+
+const showRolesModal = ref(false);
+const savingRoles = ref(false);
+const targetUser = ref<UserView | null>(null);
+const selectedRoleCodes = ref<string[]>([]);
+
+const showGrantsModal = ref(false);
+const savingGrants = ref(false);
+const grantRows = ref<ResourceGrantInput[]>([]);
+const newGrant = reactive<ResourceGrantInput>({
+  service: "turbine",
+  resource_type: "lake",
+  resource_id: "",
+  action: "read",
+});
+
+const roleOptions = computed(() =>
+  roles.value.map((r) => ({ label: `${r.name} (${r.code})`, value: r.code })),
+);
+
+const catalogResourceOptions = computed(() => {
+  const opts = catalog.value.map((c) => ({
+    label: `${c.display_name} (${c.resource_type}:${c.resource_id})`,
+    value: c.resource_id,
+    service: c.service,
+    resource_type: c.resource_type,
+  }));
+  opts.unshift({
+    label: "All resources (*)",
+    value: "*",
+    service: newGrant.service || "turbine",
+    resource_type: newGrant.resource_type,
+  });
+  return opts;
+});
+
+const actionOptions = [
+  { label: "read", value: "read" },
+  { label: "write", value: "write" },
+  { label: "admin", value: "admin" },
+  { label: "*", value: "*" },
+];
+
+async function loadAll(): Promise<void> {
+  loading.value = true;
+  try {
+    const [uRes, rRes, cRes] = await Promise.all([
+      fetchUsers(pagination.page, pagination.pageSize),
+      fetchRoles(1, 50),
+      fetchCatalogResources(1, 200),
+    ]);
+    users.value = uRes.data;
+    pagination.itemCount = uRes.total;
+    roles.value = rRes.data;
+    catalog.value = cRes.data;
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : "Could not load users.");
+  } finally {
+    loading.value = false;
+  }
+}
+
+function openCreateUser(): void {
+  createForm.username = "";
+  createForm.full_name = "";
+  createForm.email = "";
+  createForm.password = "";
+  createForm.is_superuser = false;
+  createForm.role_codes = [];
+  showCreateModal.value = true;
+}
+
+async function handleCreateUser(): Promise<void> {
+  creating.value = true;
+  try {
+    await createUser({
+      username: createForm.username.trim(),
+      full_name: createForm.full_name.trim(),
+      email: createForm.email.trim() || null,
+      password: createForm.password,
+      is_superuser: createForm.is_superuser,
+      role_codes: createForm.role_codes,
+    });
+    showCreateModal.value = false;
+    message.success("User created.");
+    await loadAll();
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : "Could not create user.");
+  } finally {
+    creating.value = false;
+  }
+}
+
+async function handleToggleActive(row: UserView, isActive: boolean): Promise<void> {
+  try {
+    await patchUser(row.id, { is_active: isActive });
+    await loadAll();
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : "Could not update user.");
+  }
+}
+
+function openRolesModal(row: UserView): void {
+  targetUser.value = row;
+  selectedRoleCodes.value = [...row.roles];
+  showRolesModal.value = true;
+}
+
+async function handleSaveRoles(): Promise<void> {
+  if (!targetUser.value) return;
+  savingRoles.value = true;
+  try {
+    await replaceUserRoles(targetUser.value.id, selectedRoleCodes.value);
+    showRolesModal.value = false;
+    message.success(`Updated roles for ${targetUser.value.username}.`);
+    await loadAll();
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : "Could not save roles.");
+  } finally {
+    savingRoles.value = false;
+  }
+}
+
+async function openGrantsModal(row: UserView): Promise<void> {
+  targetUser.value = row;
+  newGrant.resource_id = catalog.value[0]?.resource_id ?? "*";
+  showGrantsModal.value = true;
+  try {
+    const res = await fetchUserGrants(row.id, 1, 100);
+    grantRows.value = res.data.map((g) => ({
+      service: g.service,
+      resource_type: g.resource_type,
+      resource_id: g.resource_id,
+      action: g.action,
+    }));
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : "Could not load resource grants.");
+  }
+}
+
+function addGrantRow(): void {
+  const rid = newGrant.resource_id.trim();
+  if (!rid) return;
+  const exists = grantRows.value.some(
+    (g) =>
+      g.service === newGrant.service &&
+      g.resource_type === newGrant.resource_type &&
+      g.resource_id === rid &&
+      g.action === newGrant.action,
+  );
+  if (!exists) {
+    grantRows.value.push({
+      service: newGrant.service,
+      resource_type: newGrant.resource_type,
+      resource_id: rid,
+      action: newGrant.action,
+    });
+  }
+}
+
+function removeGrantRow(index: number): void {
+  grantRows.value.splice(index, 1);
+}
+
+async function handleSaveGrants(): Promise<void> {
+  if (!targetUser.value) return;
+  savingGrants.value = true;
+  try {
+    await replaceUserGrants(targetUser.value.id, grantRows.value);
+    showGrantsModal.value = false;
+    message.success(`Saved resource grants for ${targetUser.value.username}.`);
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : "Could not save resource grants.");
+  } finally {
+    savingGrants.value = false;
+  }
+}
+
+const columns: DataTableColumns<UserView> = [
+  {
+    title: "Username",
+    key: "username",
+    width: 140,
+    render: (r) => h("span", { style: "font-family: monospace" }, r.username),
+  },
+  { title: "Full Name", key: "full_name" },
+  {
+    title: "Roles",
+    key: "roles",
+    render: (r) =>
+      h(NSpace, { size: 4 }, () => [
+        ...(r.is_superuser
+          ? [h(NTag, { size: "small", type: "warning" }, () => "superuser")]
+          : []),
+        ...r.roles.map((code) => h(NTag, { size: "small", type: "info" }, () => code)),
+      ]),
+  },
+  {
+    title: "Active",
+    key: "is_active",
+    width: 85,
+    render: (r) =>
+      h(NSwitch, {
+        value: r.is_active,
+        onUpdateValue: (val: boolean) => handleToggleActive(rowOrFail(r), val),
+      }),
+  },
+  {
+    title: "Actions",
+    key: "actions",
+    width: 180,
+    render: (r) =>
+      h(NSpace, { size: 6 }, () => [
+        h(NButton, { size: "small", secondary: true, onClick: () => openRolesModal(r) }, () => "Roles"),
+        h(NButton, { size: "small", secondary: true, onClick: () => openGrantsModal(r) }, () => "Grants"),
+      ]),
+  },
+];
+
+function rowOrFail(row: UserView): UserView {
+  return row;
+}
+
+onMounted(() => {
+  void loadAll();
+});
+</script>
+
+<template>
+  <NCard size="small">
+    <NSpace vertical :size="12">
+      <NSpace justify="space-between" align="center">
+        <NButton size="small" secondary @click="loadAll">Refresh</NButton>
+        <NButton size="small" type="primary" @click="openCreateUser">Create User</NButton>
+      </NSpace>
+
+      <NDataTable
+        remote
+        :loading="loading"
+        :columns="columns"
+        :data="users"
+        :pagination="pagination"
+        :row-key="(row: UserView) => row.id"
+        @update:page="(p: number) => { pagination.page = p; loadAll(); }"
+      />
+    </NSpace>
+
+    <NModal v-model:show="showCreateModal" preset="card" title="Create User" style="max-width: 480px">
+      <NForm label-placement="top">
+        <NFormItem label="Username">
+          <NInput v-model:value="createForm.username" placeholder="operator_01" />
+        </NFormItem>
+        <NFormItem label="Full Name">
+          <NInput v-model:value="createForm.full_name" placeholder="Nguyen Van A" />
+        </NFormItem>
+        <NFormItem label="Email">
+          <NInput v-model:value="createForm.email" placeholder="user@example.com" />
+        </NFormItem>
+        <NFormItem label="Password (min 6 characters)">
+          <NInput v-model:value="createForm.password" type="password" show-password-on="click" />
+        </NFormItem>
+        <NFormItem label="Roles">
+          <NSelect v-model:value="createForm.role_codes" multiple :options="roleOptions" />
+        </NFormItem>
+        <NFormItem label="Administrator">
+          <NSwitch v-model:value="createForm.is_superuser" />
+        </NFormItem>
+        <NSpace justify="end">
+          <NButton @click="showCreateModal = false">Cancel</NButton>
+          <NButton type="primary" :loading="creating" @click="handleCreateUser">Create</NButton>
+        </NSpace>
+      </NForm>
+    </NModal>
+
+    <NModal
+      v-model:show="showRolesModal"
+      preset="card"
+      :title="`Roles: ${targetUser?.username || ''}`"
+      style="max-width: 460px"
+    >
+      <NSpace vertical :size="16">
+        <NCheckboxGroup v-model:value="selectedRoleCodes">
+          <NSpace vertical :size="8">
+            <NCheckbox v-for="opt in roleOptions" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </NCheckbox>
+          </NSpace>
+        </NCheckboxGroup>
+        <NSpace justify="end">
+          <NButton @click="showRolesModal = false">Cancel</NButton>
+          <NButton type="primary" :loading="savingRoles" @click="handleSaveRoles">Save Roles</NButton>
+        </NSpace>
+      </NSpace>
+    </NModal>
+
+    <NModal
+      v-model:show="showGrantsModal"
+      preset="card"
+      :title="`Resource Grants: ${targetUser?.username || ''}`"
+      style="max-width: 620px"
+    >
+      <NSpace vertical :size="12">
+        <NSpace :size="8" align="center" wrap>
+          <NSelect
+            v-model:value="newGrant.resource_id"
+            filterable
+            tag
+            size="small"
+            placeholder="Select or type resource ID"
+            :options="catalogResourceOptions"
+            style="width: 280px"
+          />
+          <NSelect
+            v-model:value="newGrant.action"
+            size="small"
+            :options="actionOptions"
+            style="width: 110px"
+          />
+          <NButton size="small" secondary @click="addGrantRow">Add Grant</NButton>
+        </NSpace>
+
+        <NSpace v-if="grantRows.length > 0" :size="6" wrap>
+          <NTag
+            v-for="(g, idx) in grantRows"
+            :key="`${g.service}:${g.resource_type}:${g.resource_id}:${g.action}`"
+            closable
+            size="small"
+            type="info"
+            @close="removeGrantRow(idx)"
+          >
+            {{ g.service }} / {{ g.resource_type }}:{{ g.resource_id }} ({{ g.action }})
+          </NTag>
+        </NSpace>
+
+        <NSpace justify="end">
+          <NButton @click="showGrantsModal = false">Cancel</NButton>
+          <NButton type="primary" :loading="savingGrants" @click="handleSaveGrants">Save Grants</NButton>
+        </NSpace>
+      </NSpace>
+    </NModal>
+  </NCard>
+</template>

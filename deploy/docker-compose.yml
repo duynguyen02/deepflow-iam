@@ -1,0 +1,43 @@
+services:
+  iam-migrate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    env_file: ../.env
+    command: ["uv", "run", "alembic", "upgrade", "head"]
+    networks:
+      - deepinfra-network
+
+  iam-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    env_file: ../.env
+    ports:
+      - "${IAM_API_PORT:-8301}:${IAM_API_PORT:-8301}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${IAM_API_PORT:-8301}/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - deepinfra-network
+
+  iam-web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    environment:
+      IAM_API_PORT: ${IAM_API_PORT:-8301}
+    ports:
+      - "${IAM_WEB_PORT:-8300}:80"
+    depends_on:
+      - iam-api
+    networks:
+      - deepinfra-network
+
+networks:
+  deepinfra-network:
+    external: true

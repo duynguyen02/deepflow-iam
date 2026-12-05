@@ -1,0 +1,182 @@
+import type {
+  AuthMeResponse,
+  CatalogSyncResponse,
+  PaginatedResponse,
+  PermissionCreateRequest,
+  PermissionView,
+  ResourceCatalogView,
+  ResourceGrantInput,
+  ResourceGrantView,
+  RoleCreateRequest,
+  RoleView,
+  TokenResponse,
+  UserCreateRequest,
+  UserPatchRequest,
+  UserView,
+} from "./generated";
+
+export type {
+  AuthMeResponse,
+  CatalogSyncResponse,
+  PaginatedResponse,
+  PermissionCreateRequest,
+  PermissionView,
+  ResourceCatalogView,
+  ResourceGrantInput,
+  ResourceGrantView,
+  RoleCreateRequest,
+  RoleView,
+  TokenResponse,
+  UserCreateRequest,
+  UserPatchRequest,
+  UserView,
+};
+
+const API_BASE = (import.meta.env.VITE_IAM_API_URL as string | undefined) || "";
+const TOKEN_STORAGE_KEY = "deepflow_iam_access_token";
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+  const resp = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      ...headers,
+      ...(init?.headers as Record<string, string> | undefined),
+    },
+  });
+  if (!resp.ok) {
+    let detail = `Request failed (${resp.status})`;
+    try {
+      const body = (await resp.json()) as { detail?: string };
+      if (body.detail) detail = body.detail;
+    } catch {
+      // ignore non-JSON error bodies
+    }
+    throw new Error(detail);
+  }
+  if (resp.status === 204) {
+    return undefined as T;
+  }
+  return (await resp.json()) as T;
+}
+
+export function login(username: string, password: string): Promise<TokenResponse> {
+  return requestJson("/api/v1/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function fetchMe(): Promise<AuthMeResponse> {
+  return requestJson("/api/v1/auth/me");
+}
+
+export function fetchUsers(page = 1, size = 20): Promise<PaginatedResponse<UserView>> {
+  return requestJson(`/api/v1/users?page=${page}&size=${size}`);
+}
+
+export function createUser(input: UserCreateRequest): Promise<UserView> {
+  return requestJson("/api/v1/users", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function patchUser(userId: string, input: UserPatchRequest): Promise<UserView> {
+  return requestJson(`/api/v1/users/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function replaceUserRoles(userId: string, roleCodes: string[]): Promise<UserView> {
+  return requestJson(`/api/v1/users/${encodeURIComponent(userId)}/roles`, {
+    method: "PUT",
+    body: JSON.stringify({ role_codes: roleCodes }),
+  });
+}
+
+export function fetchUserGrants(
+  userId: string,
+  page = 1,
+  size = 100,
+): Promise<PaginatedResponse<ResourceGrantView>> {
+  return requestJson(`/api/v1/users/${encodeURIComponent(userId)}/grants?page=${page}&size=${size}`);
+}
+
+export function replaceUserGrants(
+  userId: string,
+  grants: ResourceGrantInput[],
+): Promise<PaginatedResponse<ResourceGrantView>> {
+  return requestJson(`/api/v1/users/${encodeURIComponent(userId)}/grants`, {
+    method: "PUT",
+    body: JSON.stringify({ grants }),
+  });
+}
+
+export function fetchRoles(page = 1, size = 50): Promise<PaginatedResponse<RoleView>> {
+  return requestJson(`/api/v1/roles?page=${page}&size=${size}`);
+}
+
+export function createRole(input: RoleCreateRequest): Promise<RoleView> {
+  return requestJson("/api/v1/roles", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function replaceRolePermissions(
+  roleId: string,
+  permissionCodes: string[],
+): Promise<RoleView> {
+  return requestJson(`/api/v1/roles/${encodeURIComponent(roleId)}/permissions`, {
+    method: "PUT",
+    body: JSON.stringify({ permission_codes: permissionCodes }),
+  });
+}
+
+export function fetchPermissions(
+  page = 1,
+  size = 100,
+): Promise<PaginatedResponse<PermissionView>> {
+  return requestJson(`/api/v1/permissions?page=${page}&size=${size}`);
+}
+
+export function createPermission(input: PermissionCreateRequest): Promise<PermissionView> {
+  return requestJson("/api/v1/permissions", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function fetchCatalogResources(
+  page = 1,
+  size = 100,
+  service?: string,
+  resourceType?: string,
+): Promise<PaginatedResponse<ResourceCatalogView>> {
+  const params = new URLSearchParams({ page: String(page), size: String(size) });
+  if (service) params.set("service", service);
+  if (resourceType) params.set("resource_type", resourceType);
+  return requestJson(`/api/v1/catalog/resources?${params.toString()}`);
+}
+
+export function syncTurbineCatalog(): Promise<CatalogSyncResponse> {
+  return requestJson("/api/v1/catalog/sync/turbine", { method: "POST" });
+}

@@ -1,0 +1,19 @@
+{
+	admin off
+}
+
+:80 {
+	handle /api/* {
+		reverse_proxy iam-api:{$IAM_API_PORT:8301}
+	}
+
+	handle /health {
+		reverse_proxy iam-api:{$IAM_API_PORT:8301}
+	}
+
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+	}
+}
